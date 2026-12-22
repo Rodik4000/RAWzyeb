@@ -1,0 +1,5 @@
+PySide6-Essentials>=6.7,<7
+numpy>=2,<3
+Pillow>=11,<13
+rawpy>=0.24,<1
+tifffile>=2024.8

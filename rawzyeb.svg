@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 96 96">
+<rect width="96" height="96" rx="23" fill="#222226"/>
+<g transform="translate(48,48) scale(.85)">
+<rect transform="rotate(0)" x="-14" y="-45" width="28" height="47" rx="14" opacity=".88" fill="#ff5679"/>
+<rect transform="rotate(45)" x="-14" y="-45" width="28" height="47" rx="14" opacity=".88" fill="#ff9641"/>
+<rect transform="rotate(90)" x="-14" y="-45" width="28" height="47" rx="14" opacity=".88" fill="#ffcc44"/>
+<rect transform="rotate(135)" x="-14" y="-45" width="28" height="47" rx="14" opacity=".88" fill="#6cd891"/>
+<rect transform="rotate(180)" x="-14" y="-45" width="28" height="47" rx="14" opacity=".88" fill="#32b9ee"/>
+<rect transform="rotate(225)" x="-14" y="-45" width="28" height="47" rx="14" opacity=".88" fill="#5988ff"/>
+<rect transform="rotate(270)" x="-14" y="-45" width="28" height="47" rx="14" opacity=".88" fill="#aa7aff"/>
+<rect transform="rotate(315)" x="-14" y="-45" width="28" height="47" rx="14" opacity=".88" fill="#ef6ad1"/>
+<circle r="10" fill="white"/>
+</g></svg>
