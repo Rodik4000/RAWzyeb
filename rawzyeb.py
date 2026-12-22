@@ -13,7 +13,7 @@ from PySide6.QtSvg import QSvgRenderer
 from PIL.ImageQt import ImageQt
 from engine import CONTROLS, DEFAULT, FORMATS, RAW, EXPORT, ext, decode, develop, export, thumbnail
 
-from widgets import STYLE, Tile, Film, Tone, box, label, icon, logo, button
+from widgets import CurveEditor, STYLE, Tile, Film, Tone, box, label, icon, logo, button
 from metadata import describe
 
 
@@ -47,6 +47,15 @@ class Job(QRunnable):
 
 class Canvas(QGraphicsView):
     cropped = Signal(list)
+    fullscreen = Signal()
+
+    def mouseDoubleClickEvent(self, e):
+        if e.button() == Qt.LeftButton and not self.band.isVisible():
+            self.fullscreen.emit()
+            e.accept()
+        else:
+            super().mouseDoubleClickEvent(e)
+
 
     def __init__(self):
         super().__init__()
@@ -132,7 +141,7 @@ class Window(QMainWindow):
         self.build_library()
         self.build_editor()
         for key, action in {
-            "Ctrl+O": self.choose, "F11": lambda: self.showNormal() if self.isFullScreen() else self.showFullScreen(),
+            "Ctrl+O": self.choose, "F11": self.toggle_fullscreen,
             "F5": lambda: self.open_folder(self.folder) if self.folder and not self.path else None,
             "Escape": self.escape, "Right": lambda: self.move_by(1), "Left": lambda: self.move_by(-1),
             "Ctrl+Z": lambda: self.undo(False), "Ctrl+Shift+Z": lambda: self.undo(True),
@@ -253,7 +262,7 @@ class Window(QMainWindow):
         grid.currentRowChanged.connect(self.selected)
         foot.addStretch()
         label(foot, "Двойной щелчок открывает снимок", "sub")
-        button(foot, "", self.favorite, "fav", "В избранное · Ctrl+D")
+        button(foot, "", self.favorite, "heart", "В избранное · Ctrl+D")
 
     def selected(self, row):
         name = self.rows[row].name if 0 <= row < len(self.rows) else ""
@@ -344,6 +353,7 @@ class Window(QMainWindow):
                 self.refresh()
                 if target and target in self.rows:
                     self.view(self.rows.index(target))
+                    self.set_photo_fullscreen(True)
                 elif error:
                     self.empty.setText(error)
         self.pool.start(Job(scan, ready), 2)
@@ -475,9 +485,9 @@ class Window(QMainWindow):
         for field in (self.filename,self.date):
             field.setAlignment(Qt.AlignCenter)
         bar.addStretch()
-        self.heart = button(bar, "", self.favorite, "fav", "Избранное · Ctrl+D", "flat", True)
+        self.heart = button(bar, "", self.favorite, "heart", "Избранное · Ctrl+D", "flat", True)
         button(bar,"",self.info,"info","О снимке","flat")
-        button(bar,"",lambda:self.showNormal() if self.isFullScreen() else self.showFullScreen(),"expand","Полный экран · F11","flat")
+        button(bar,"",self.toggle_fullscreen,"expand","Полный экран · F11","flat")
         self.panel_btn = button(bar, " Править", self.toggle_panel, "edit", "Пробел", "primary")
         self.panel_btn.setMinimumWidth(109)
         self.output = button(bar, " Экспорт", self.save_as, "out", "Ctrl+E")
@@ -488,6 +498,9 @@ class Window(QMainWindow):
         stage.setStretch(0,1)
         self.canvas = Canvas()
         self.canvas.cropped.connect(self.crop)
+        self.canvas.fullscreen.connect(self.toggle_fullscreen)
+        self.photo_fullscreen = False
+        self.image_layout = image
         self.prev = button(image,"",lambda:self.move_by(-1),"left","Назад","flat")
         image.addWidget(self.canvas,1)
         self.next = button(image,"",lambda:self.move_by(1),"right","Вперёд","flat")
@@ -497,8 +510,8 @@ class Window(QMainWindow):
         self.status.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
         self.status.setAlignment(Qt.AlignCenter)
         footer.setStretch(1,1)
-        button(footer, "Вписать", self.canvas.fit,name="flat")
-        button(footer, "100%", self.full_size,name="flat")
+        button(footer, "Вписать", self.canvas.fit,"fit",name="flat")
+        button(footer, "100%", self.full_size,"actual",name="flat")
         strip = box(stage,True,10,4,"film")
         button(strip,"",lambda:self.move_by(-1),"left","Назад","flat")
         self.film = Film(self.grid)
@@ -506,6 +519,8 @@ class Window(QMainWindow):
         self.film.horizontalScrollBar().valueChanged.connect(self.queue_thumbs)
         strip.addWidget(self.film,1)
         button(strip,"",lambda:self.move_by(1),"right","Далее","flat")
+        self.chrome = [bar.parentWidget(), footer.parentWidget(), strip.parentWidget(),
+                       self.prev, self.next]
         self.scroll = QScrollArea()
         self.scroll.setFixedWidth(328)
         body.addWidget(self.scroll)
@@ -549,12 +564,32 @@ class Window(QMainWindow):
             slider.sliderPressed.connect(self.start_edit)
             slider.sliderReleased.connect(self.finish_edit)
             slider.valueChanged.connect(partial(self.adjust, k))
+        curves = button(panel, " Кривые", lambda: None, "slide", name="fold", check=True)
+        curves.setIcon(icon("slide", "#409cff"))
+        area = box(panel, spacing=5)
+        curves.toggled.connect(area.parentWidget().setVisible)
+        curves.setChecked(True)
+        channels = box(area, True, spacing=4)
+        self.curve = CurveEditor()
+        self.channel_group = QButtonGroup(self)
+        for key, title in zip(("rgb","r","g","b"), ("Общая","Красный","Зелёный","Синий")):
+            tab = button(channels, key.upper(), partial(self.curve.select, key),
+                         tip=title, name="tab", check=True)
+            tab.setStyleSheet(f"color: {self.curve.colors[key]}; font-weight: bold;")
+            self.channel_group.addButton(tab)
+            tab.setChecked(key == "rgb")
+        button(channels, "", self.curve.reset, "reset", "Сбросить канал", "flat")
+        area.addWidget(self.curve)
+        label(area, "Щелчок — точка · ПКМ — удалить", "sub")
+        self.curve.started.connect(self.start_edit)
+        self.curve.finished.connect(self.finish_edit)
+        self.curve.changed.connect(lambda values: self.change(curves=values))
         panel.addStretch()
         recipe = box(panel, True)
-        button(recipe,"Копировать",self.copy_recipe,tip="Скопировать настройки без геометрии · Ctrl+Shift+C")
-        self.paste = button(recipe,"Применить",self.apply_recipe,tip="Применить настройки · Ctrl+Shift+V")
+        button(recipe,"Копировать",self.copy_recipe,"copy",tip="Скопировать настройки без геометрии · Ctrl+Shift+C")
+        self.paste = button(recipe,"Применить",self.apply_recipe,"paste",tip="Применить настройки · Ctrl+Shift+V")
         self.paste.setEnabled(False)
-        button(panel, "Сбросить правки", lambda: self.change(**DEFAULT))
+        button(panel, "Сбросить правки", lambda: self.change(**DEFAULT), "reset")
         self.delay = QTimer(self)
         self.delay.setSingleShot(True)
         self.delay.timeout.connect(self.render)
@@ -564,6 +599,7 @@ class Window(QMainWindow):
     def copy_recipe(self):
         if self.source:
             self.copied = {key:self.edits[key] for key,_,_ in CONTROLS}
+            self.copied["curves"] = self.edits["curves"]
             self.paste.setEnabled(True)
             QToolTip.showText(self.status.mapToGlobal(QPoint(0,0)), "Настройки скопированы", self.status)
 
@@ -571,7 +607,43 @@ class Window(QMainWindow):
         if self.source and self.copied:
             self.change(**self.copied)
 
+    def toggle_fullscreen(self):
+        if self.path:
+            self.set_photo_fullscreen(not self.photo_fullscreen)
+        elif self.isFullScreen():
+            self.showNormal()
+        else:
+            self.showFullScreen()
+
+    def set_photo_fullscreen(self, enabled):
+        if enabled == self.photo_fullscreen:
+            return
+        if enabled:
+            self.restore_maximized = self.isMaximized()
+            self.restore_panel = not self.scroll.isHidden()
+            if self.restore_panel:
+                self.toggle_panel()
+        self.photo_fullscreen = enabled
+        for widget in self.chrome:
+            widget.setVisible(not enabled)
+        margin = 0 if enabled else 10
+        self.image_layout.setContentsMargins(*([margin]*4))
+        self.canvas.setStyleSheet("background: black;" if enabled else "")
+        self.canvas.auto = True
+        if enabled:
+            self.showFullScreen()
+        else:
+            self.showMaximized() if self.restore_maximized else self.showNormal()
+            if self.restore_panel:
+                self.toggle_panel()
+        self.canvas.setFocus()
+        self.canvas.fit()
+
     def toggle_panel(self):
+        if self.photo_fullscreen:
+            self.set_photo_fullscreen(False)
+            if not self.scroll.isHidden():
+                return
         self.scroll.setVisible(self.scroll.isHidden())
         editing = not self.scroll.isHidden()
         self.panel_btn.setText(" Готово" if editing else " Править")
@@ -592,11 +664,16 @@ class Window(QMainWindow):
     def update_heart(self):
         fav = bool(self.record(self.path).get("fav"))
         self.heart.setChecked(fav)
-        self.heart.setIcon(icon("fav","#ff6484" if fav else "#eeeeee"))
+        self.heart.setIcon(icon("heart", "#ff6484" if fav else "#eeeeee", filled=fav))
+        tip = ("Убрать из избранного" if fav else "В избранное") + " · Ctrl+D"
+        self.heart.setToolTip(tip)
+        self.heart.setAccessibleName(tip)
 
     def escape(self):
         if self.crop_btn.isChecked():
             self.crop_btn.click()
+        elif self.photo_fullscreen:
+            self.set_photo_fullscreen(False)
         elif self.isFullScreen():
             self.showNormal()
         else:
@@ -605,6 +682,7 @@ class Window(QMainWindow):
     def leave(self):
         if not self.path:
             return
+        self.set_photo_fullscreen(False)
         old = self.path
         self.version += 1
         self.worker.clear()
@@ -647,7 +725,7 @@ class Window(QMainWindow):
         self.canvas.show_pic(None)
         self.hist.clear()
         self.update_heart()
-        self.edits = self.record(self.path).get("edits", DEFAULT.copy())
+        self.edits = DEFAULT | self.record(self.path).get("edits", {})
         self.history, self.future = [], []
         self.drag = None
         self.sync()
@@ -799,6 +877,8 @@ class Window(QMainWindow):
         self.before.setEnabled(True)
         self.canvas.band.hide()
         self.canvas.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
+        self.curve.curves = self.edits["curves"]
+        self.curve.update()
         for k, (s, v) in self.sliders.items():
             n = self.edits[k]
             with QSignalBlocker(s):
@@ -866,7 +946,11 @@ class Window(QMainWindow):
 
 
 def create_app():
-    app = QApplication(sys.argv)
+    QCoreApplication.setApplicationName("rawzyeb-photo")
+    app = QApplication(["rawzyeb-photo", *sys.argv[1:]])
+    app.setApplicationDisplayName("RAWзъеб")
+    app.setDesktopFileName("rawzyeb-photo")
+    app.setWindowIcon(logo())
     if sys.platform == "win32" and app.platformName() == "offscreen":
         fonts = Path(os.environ["WINDIR"]) / "Fonts"
         for name in ("segoeui.ttf", "segoeuib.ttf"):

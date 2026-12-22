@@ -29,6 +29,7 @@ def wait(condition):
         assert time.monotonic() < until, (w.grid.count(), w.pending, errors, w.status.text())
 
 
+from PySide6.QtTest import QTest
 app = create_app()
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
@@ -54,6 +55,19 @@ with tempfile.TemporaryDirectory() as tmp:
     w = Window()
     assert w.windowTitle()=="RAWзъеб"
     w.show()
+    for c, channel in enumerate("rgb"):
+        edits = DEFAULT | {"curves": {channel: [[0,255],[255,0]]}}
+        expected = data.copy()
+        expected[...,c] = 255 - data[...,c]
+        assert np.array_equal(develop(decode(img), edits), expected)
+    w.open_folder(img)
+    wait(lambda: w.photo_fullscreen and w.source is not None)
+    assert w.path == img and w.isFullScreen() and not w.film.isVisible()
+    QTest.keyClick(w, Qt.Key_Escape)
+    assert not w.photo_fullscreen and w.film.isVisible()
+    QTest.mouseDClick(w.canvas.viewport(), Qt.LeftButton)
+    assert w.photo_fullscreen
+    w.escape()
     w.open_folder(root)
     wait(lambda: w.grid.count()==2 and all(w.grid.item(i).data(Qt.UserRole) is not None for i in range(2)))
     w.grab().save("gallery.png") if os.getenv("RAWZYEB_CHECK") else None
@@ -72,10 +86,27 @@ with tempfile.TemporaryDirectory() as tmp:
     w.undo(False)
     assert not w.edits["crop"]
     w.undo(True)
-    w.favorite()
+    w.heart.click()
+    assert w.heart.isChecked() and w.heart.icon().pixmap(18,18).toImage().pixelColor(9,9).alpha() > 200
+    w.toggle_fullscreen()
+    assert w.scroll.isHidden()
+    w.escape()
+    assert w.scroll.isVisible()
+    w.scroll.ensureWidgetVisible(w.curve)
+    app.processEvents()
+    pos = w.curve.pos_for(128, 180).toPoint()
+    QTest.mouseClick(w.curve, Qt.LeftButton, pos=pos)
+    assert len(w.edits["curves"]["rgb"]) == 3
+    QTest.mouseClick(w.curve, Qt.RightButton, pos=pos)
+    assert not w.edits["curves"]
+    w.undo(False)
+    assert w.edits["curves"]
+    for k in ("vibrance","vignette","mid","white","black"):
+        w.sliders[k][0].setValue(12)
     w.copy_recipe()
-    w.change(ev=0)
+    w.change(ev=0, curves={})
     w.apply_recipe()
+    assert w.edits["curves"]["rgb"]
     assert w.edits["ev"]==8 and w.edits["crop"] == [0,.5,1,1]
     w.render()
     wait(lambda: w.canvas.photo.pixmap().width()==64)

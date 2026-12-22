@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -eu
-base="$(cd -- "$(dirname -- "$0")" && pwd)"
+base="$(cd -- "$(dirname -- "$(readlink -f -- "$0")")" && pwd)"
 envdir="${XDG_DATA_HOME:-$HOME/.local/share}/rawzyeb-photo/venv"
 launcher="${XDG_DATA_HOME:-$HOME/.local/share}/applications/rawzyeb-photo.desktop"
 if [ "${1:-}" = "--remove-launcher" ]; then
@@ -38,7 +38,7 @@ Exec=bash {quote(base/'run.sh')} %f
 Icon={base/'rawzyeb.svg'}
 Terminal=false
 Categories=Graphics;Photography;Viewer;
-MimeType=image/jpeg;image/png;image/webp;image/tiff;image/x-adobe-dng;image/x-sony-arw;image/x-nikon-nef;image/x-canon-cr2;
+MimeType=image/jpeg;image/png;image/webp;image/bmp;image/tiff;image/avif;image/gif;image/x-adobe-dng;image/x-canon-cr2;image/x-canon-cr3;image/x-canon-crw;image/x-epson-erf;image/x-fuji-raf;image/x-hasselblad-3fr;image/x-leaf-mos;image/x-minolta-mrw;image/x-nikon-nef;image/x-nikon-nrw;image/x-olympus-orf;image/x-panasonic-rw;image/x-panasonic-rw2;image/x-pentax-pef;image/x-phaseone-iiq;image/x-samsung-srw;image/x-sigma-x3f;image/x-sony-arw;image/x-sony-sr2;image/x-sony-srf;
 X-RAWzyeb-Launcher=true
 """,encoding="utf-8")
 print(dest)

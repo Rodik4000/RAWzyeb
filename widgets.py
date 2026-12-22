@@ -1,3 +1,4 @@
+from pathlib import Path
 from PySide6.QtCore import *
 from PySide6.QtGui import *
 from PySide6.QtWidgets import *
@@ -57,6 +58,11 @@ ICONS = {
 
 
 ICONS.update({
+'fit':'M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5M7 9h10v6H7z',
+'actual':'M17 10a7 7 0 1 0-14 0 7 7 0 1 0 14 0M15 15l6 6M8 9l2-2v6',
+'copy':'M9 9h12v12H9zM5 15H3V3h12v2',
+'paste':'M8 5H4v16h16V5h-4M8 3h8v4H8zM8 14l3 3 5-6',
+'reset':'M3 4v6h6M3 10a9 9 0 1 1 2 8',
 'grid':'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
 'heart':'M12 21C9 18 2 14 2 8.5A5.4 5.4 0 0 1 12 5.7A5.4 5.4 0 0 1 22 8.5C22 14 15 18 12 21Z',
 'raw':'M2 8l10-5 10 5-10 5z M2 12l10 5 10-5 M2 16l10 5 10-5',
@@ -78,8 +84,9 @@ ICONS.update({
 'sort':'M4 6h15M4 12h11M4 18h6'})
 
 
-def icon(key, color="#eaeaf0"):
-    svg = f'<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="{ICONS[key]}" stroke="{color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>'
+def icon(key, color="#eaeaf0", filled=False):
+    fill = color if filled else "none"
+    svg = f'<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="{ICONS[key]}" stroke="{color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="{fill}"/></svg>'
     pix = QPixmap(40, 40)
     pix.fill(Qt.transparent)
     p = QPainter(pix)
@@ -133,21 +140,7 @@ def heart_pix():
 
 
 def logo():
-    pix = QPixmap(96,96)
-    pix.fill(Qt.transparent)
-    p = QPainter(pix)
-    p.setRenderHint(QPainter.Antialiasing)
-    p.translate(48,48)
-    p.setPen(Qt.NoPen)
-    for color in ("#ff5679","#ff9641","#ffcc44","#6cd891","#32b9ee","#5988ff","#aa7aff","#ef6ad1"):
-        p.setBrush(QColor(color))
-        p.setOpacity(.88)
-        p.drawRoundedRect(QRectF(-14,-45,28,47),14,14)
-        p.rotate(45)
-    p.setBrush(Qt.white)
-    p.drawEllipse(QPointF(),10,10)
-    p.end()
-    return QIcon(pix)
+    return QIcon(str(Path(__file__).with_name("rawzyeb.svg")))
 
 
 class Tone(QSlider):
@@ -276,3 +269,112 @@ class Tile(QStyledItemDelegate):
         caption = option.fontMetrics.elidedText(index.data(), Qt.ElideMiddle, int(area.width()))
         painter.drawText(area, Qt.AlignBottom | Qt.AlignHCenter, caption)
         painter.restore()
+
+
+class CurveEditor(QWidget):
+    changed = Signal(dict)
+    started = Signal()
+    finished = Signal()
+    colors = {"rgb": "#ededf2", "r": "#ff687b", "g": "#64da99", "b": "#62aaff"}
+
+    def __init__(self):
+        super().__init__()
+        self.channel = "rgb"
+        self.curves = {}
+        self.active = None
+        self.setFixedHeight(208)
+        self.setCursor(Qt.CrossCursor)
+        self.setToolTip("Щелчок — добавить точку. Перетащите для правки. Правая кнопка — удалить.")
+
+    def select(self, key):
+        self.channel = key
+        self.update()
+
+    def commit(self, points):
+        from engine import IDENTITY
+        curves = self.curves.copy()
+        if points == IDENTITY:
+            curves.pop(self.channel, None)
+        else:
+            curves[self.channel] = points
+        self.changed.emit(curves)
+
+    def reset(self):
+        from engine import IDENTITY
+        self.commit(IDENTITY)
+
+    def pos_for(self, x, y):
+        return QPointF(9+x*(self.width()-18)/255, 9+(255-y)*(self.height()-18)/255)
+
+    def coords(self, e):
+        p = e.position()
+        clamp = lambda v: min(255, max(0, round(v)))
+        return [clamp((p.x()-9)*255/(self.width()-18)),
+                clamp(255-(p.y()-9)*255/(self.height()-18))]
+
+    def points(self):
+        from engine import IDENTITY
+        return self.curves.get(self.channel, IDENTITY)
+
+    def mousePressEvent(self, e):
+        pts = self.points().copy()
+        i = min(range(len(pts)), key=lambda j: QLineF(e.position(), self.pos_for(*pts[j])).length())
+        hit = QLineF(e.position(), self.pos_for(*pts[i])).length() < 10
+        if e.button() == Qt.RightButton:
+            if hit and 0 < i < len(pts)-1:
+                pts.pop(i)
+                self.commit(pts)
+            return
+        if e.button() != Qt.LeftButton:
+            return
+        self.started.emit()
+        if not hit:
+            x, y = self.coords(e)
+            i = next(j for j, point in enumerate(pts) if point[0] >= x)
+            if pts[i][0] != x:
+                pts.insert(i, [x, y])
+            else:
+                pts[i] = [x, y]
+            self.commit(pts)
+        self.active = i
+        self.update()
+
+    def mouseMoveEvent(self, e):
+        i = self.active
+        pts = self.points().copy()
+        if i is None or i >= len(pts):
+            return
+        x, y = self.coords(e)
+        x = pts[i][0] if i in (0, len(pts)-1) else max(pts[i-1][0]+1, min(x, pts[i+1][0]-1))
+        pts[i] = [x, y]
+        self.commit(pts)
+
+    def mouseReleaseEvent(self, e):
+        if self.active is not None:
+            self.active = None
+            self.finished.emit()
+            self.update()
+
+    def paintEvent(self, event):
+        import numpy as np
+        from engine import curve_values
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setBrush(QColor("#19191d"))
+        p.setPen(Qt.NoPen)
+        p.drawRoundedRect(self.rect(), 8, 8)
+        p.setPen(QColor("#393940"))
+        for v in np.linspace(0, 255, 5):
+            p.drawLine(self.pos_for(0,v), self.pos_for(255,v))
+            p.drawLine(self.pos_for(v,0), self.pos_for(v,255))
+        p.setPen(QPen(QColor("#696971"), 1, Qt.DashLine))
+        p.drawLine(self.pos_for(0,0), self.pos_for(255,255))
+        color = QColor(self.colors[self.channel])
+        p.setPen(QPen(color, 2))
+        pts = self.points()
+        values = curve_values(pts, np.arange(256))
+        p.drawPolyline(QPolygonF([self.pos_for(x,y) for x,y in enumerate(values)]))
+        for i, point in enumerate(pts):
+            p.setBrush(color if i == self.active else QColor("#19191d"))
+            p.drawEllipse(self.pos_for(*point), 4, 4)
+        p.end()
